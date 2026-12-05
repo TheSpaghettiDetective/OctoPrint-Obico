@@ -16,3 +16,9 @@ RUN pip install --no-cache-dir "OctoPrint==1.11.8" ipdb
 COPY . /app
 WORKDIR /app
 RUN pip install --no-cache-dir -e .
+
+# The one difference from a real printer: this VM has no video encoding
+# hardware, so ffmpeg-software-h264.sh stands in front of ffmpeg and serves
+# the plugin's request for a hardware H.264 encoder with the software one.
+# Without it the printer could only stream JPEG.
+RUN install -m 755 /app/ffmpeg-software-h264.sh /usr/local/bin/ffmpeg
