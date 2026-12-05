@@ -17,8 +17,11 @@ COPY . /app
 WORKDIR /app
 RUN pip install --no-cache-dir -e .
 
-# The one difference from a real printer: this VM has no video encoding
-# hardware, so ffmpeg-software-h264.sh stands in front of ffmpeg and serves
-# the plugin's request for a hardware H.264 encoder with the software one.
-# Without it the printer could only stream JPEG.
-RUN install -m 755 /app/ffmpeg-software-h264.sh /usr/local/bin/ffmpeg
+# The one difference from a real printer: this VM has no camera and no video
+# encoding hardware. ffmpeg-test-printer.sh stands in front of ffmpeg: the
+# plugin's check for a hardware H.264 encoder passes, and the camera stream
+# is replaced by a ready-made 10 fps H.264 video, the one the test printer
+# streamed before the plugin ran its own Janus.
+COPY --from=thespaghettidetective/ffmpeg:ubuntu-1.1 /data/test.mp4 /opt/test-printer/test.mp4
+RUN yes "file test.mp4" | head -n 400000 > /opt/test-printer/list.txt
+RUN install -m 755 /app/ffmpeg-test-printer.sh /usr/local/bin/ffmpeg
