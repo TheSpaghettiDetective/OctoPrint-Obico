@@ -266,14 +266,6 @@ class WebcamStreamer:
         return (self.normalized_webcams, None)  # return value expected for a passthru target
 
 
-    def restart_for_new_relay(self, webcam_configs):
-        # Janus reads its relay credential only at startup. Webcams that
-        # another program streams (preconfigured) have their own Janus.
-        if self.preconfigured_webcams():
-            return
-        self.webcams = []
-        return self.start(webcam_configs)
-
     def shutdown(self):
         self.shutting_down = True
         self.shutdown_subprocesses()
