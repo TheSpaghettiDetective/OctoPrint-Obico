@@ -345,7 +345,7 @@ class ObicoPlugin(
                                                    ping_timeout=SERVER_WS_PING_TIMEOUT_SECONDS)
 
                 if as_binary:
-                    raw = bson.dumps(data)
+                    raw = bson.encode(data)
                     _logger.debug("Sending binary ({} bytes) to server".format(len(raw)))
                 else:
                     _logger.debug("Sending to server: \n{}".format(redact_sensitive_data(data)))
@@ -392,7 +392,7 @@ class ObicoPlugin(
                 msg = json.loads(raw_data)
                 _logger.debug('Received: {}'.format(redact_sensitive_data(msg)))
             except ValueError:
-                msg = bson.loads(raw_data)
+                msg = bson.decode(raw_data)
                 _logger.debug(
                     'received binary message ({} bytes)'.format(len(raw_data)))
 
