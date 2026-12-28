@@ -189,9 +189,8 @@ class ObicoPlugin(
             elif event.startswith("Print") or event in (
                 'plugin_pi_support_throttle_state',
             ):
-                event_payload = _print_job_tracker.on_event(self, event, payload)
-                if event_payload:
-                    self.post_update_to_server(data=event_payload)
+                _print_job_tracker.on_event(self, event, payload) # Queues the event message to the server by itself
+                self.status_posted_to_server_ts = time.time()
             elif event == 'FilamentChange':
                 run_in_thread(self.post_filament_change_event)
         except Exception as e:
@@ -370,10 +369,8 @@ class ObicoPlugin(
                     ss.close()
                 server_ws_backoff.more(e)
 
-    def post_update_to_server(self, data=None):
-        if not data:
-            data = _print_job_tracker.status(self)
-        self.send_ws_msg_to_server(data)
+    def post_update_to_server(self):
+        _print_job_tracker.post_status(self)
         self.status_posted_to_server_ts = time.time()
 
     def send_ws_msg_to_server(self, data, as_binary=False):

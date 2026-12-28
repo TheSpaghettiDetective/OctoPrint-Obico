@@ -47,14 +47,19 @@ class PrintJobTracker:
 
             self.set_obico_g_code_file_id(find_obico_g_code_file_id(payload))
 
-        data = self.status(plugin)
-        data['event'] = {
-            'event_type': event,
-            'data': payload
-        }
+        data = self._collect_status(plugin)
 
-        # Unsetting self.current_print_ts should happen after it is captured in payload to make sure last event of a print contains the correct current_print_ts
+        # One hold of the lock covers: reading the print state into the message, queuing the message, and (when the
+        # print has ended) resetting the print state. See _stamp_print_state() for why.
         with self._mutex:
+            self._stamp_print_state(data)
+            data['event'] = {
+                'event_type': event,
+                'data': payload
+            }
+            plugin.send_ws_msg_to_server(data)
+
+            # Unsetting self.current_print_ts should happen after it is captured in payload to make sure last event of a print contains the correct current_print_ts
             if event == 'PrintFailed' or event == 'PrintDone':
                 self.current_print_ts = -1
                 self.set_obico_g_code_file_id(None)
@@ -66,26 +71,59 @@ class PrintJobTracker:
 
         return data
 
+    def post_status(self, plugin):
+        """
+        Build a status message and put it on the queue to the server.
+
+        Every status sent to the server has to go through here (or through on_event()), never through
+        status() followed by a separate send. Status messages are built on several threads at once: one
+        per M117 display message, the periodic loop, OctoPrint's event thread, and others. If a thread
+        reads "not printing", is then held up for a few milliseconds, and queues its message after
+        another thread has queued the new print's timestamp, the server ends the print that has just
+        started and refuses it from then on ("Ended print is re-surrected!", OBICO-SERVER-ATJ).
+        """
+        data = self._collect_status(plugin)
+        with self._mutex:
+            self._stamp_print_state(data)
+            plugin.send_ws_msg_to_server(data)
+        return data
+
     def status(self, plugin, status_only=False):
+        """A status message that is NOT queued to the server. To send one to the server, use post_status()."""
+        data = self._collect_status(plugin, status_only=status_only)
+        with self._mutex:
+            self._stamp_print_state(data)
+        return data
+
+    def _stamp_print_state(self, data):
+        """
+        Write the print state (current_print_ts and what goes with it) into a status message.
+
+        The caller holds self._mutex, and keeps holding it until the message is on the queue to the
+        server. current_print_ts is only ever changed under the same lock, so messages reach the queue
+        in the order in which they read it. Keep everything under that lock quick: no network call, no
+        file read. Whatever is slow belongs in _collect_status(), which runs before the lock is taken.
+        """
+        data['current_print_ts'] = self.current_print_ts
+        current_file = data.get('status', {}).get('job', {}).get('file')
+        if self.get_obico_g_code_file_id() and current_file:
+            current_file['obico_g_code_file_id'] = self.get_obico_g_code_file_id()
+
+        # Injecting a 'G-Code Downloading' state so that the client side can treat it as a transition state
+        if self.gcode_downloading_started is not None:
+            if data.get('status', {}).get('state', {}).get('text') != 'Operational': # It is in an unexpected state. Something has gone wrong
+                self.set_gcode_downloading_started(None)
+            elif time.time() - self.gcode_downloading_started > MAX_GCODE_DOWNLOAD_SECONDS: # For the edge case that the download thread died without an exception
+                self.set_gcode_downloading_started(None)
+            else:
+                data['status']['state']['text'] = 'G-Code Downloading'
+                data['status']['state']['flags']['operational'] = False
+
+    def _collect_status(self, plugin, status_only=False):
+        """Everything in a status message except the print state, which _stamp_print_state() adds last."""
         data = {
             'status': plugin._printer.get_current_data()
         }
-
-        with self._mutex:
-            data['current_print_ts'] = self.current_print_ts
-            current_file = data.get('status', {}).get('job', {}).get('file')
-            if self.get_obico_g_code_file_id() and current_file:
-                current_file['obico_g_code_file_id'] = self.get_obico_g_code_file_id()
-
-            # Injecting a 'G-Code Downloading' state so that the client side can treat it as a transition state
-            if self.gcode_downloading_started is not None:
-                if data.get('status', {}).get('state', {}).get('text') != 'Operational': # It is in an unexpected state. Something has gone wrong
-                    self.set_gcode_downloading_started(None)
-                elif time.time() - self.gcode_downloading_started > MAX_GCODE_DOWNLOAD_SECONDS: # For the edge case that the download thread died without an exception
-                    self.set_gcode_downloading_started(None)
-                else:
-                    data['status']['state']['text'] = 'G-Code Downloading'
-                    data['status']['state']['flags']['operational'] = False
 
         # Apparently printers like Prusa throws random temperatures here. This should be consistent with OctoPrint, which only keeps r"^(tool\d+|bed|chamber)$"
         temperatures = {}
